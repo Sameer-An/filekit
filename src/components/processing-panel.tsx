@@ -12,6 +12,7 @@ interface ProcessingPanelProps {
   onDownload?: () => void;
   onCancel?: () => void;
   onReset?: () => void;
+  onRetry?: () => void;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -25,7 +26,7 @@ const STATUS_LABELS: Record<string, string> = {
   failed: 'Failed',
 };
 
-export function ProcessingPanel({ job, onDownload, onCancel, onReset }: ProcessingPanelProps) {
+export function ProcessingPanel({ job, onDownload, onCancel, onReset, onRetry }: ProcessingPanelProps) {
   const isActive = ['preparing', 'uploading', 'processing', 'finalizing'].includes(job.status);
 
   function download() {
@@ -70,7 +71,7 @@ export function ProcessingPanel({ job, onDownload, onCancel, onReset }: Processi
 
       {isActive && (
         <div className="space-y-1.5">
-          <Progress value={Math.max(job.progress, 8)} className="h-1.5" />
+          {job.progress >= 0 && <Progress value={job.progress} className="h-1.5" />}
           <p className="text-xs text-muted-foreground">{job.message}</p>
         </div>
       )}
@@ -98,8 +99,13 @@ export function ProcessingPanel({ job, onDownload, onCancel, onReset }: Processi
       {job.status === 'failed' && job.error && (
         <div className="text-sm text-destructive">
           {job.error}
-          {onReset && (
-            <Button variant="outline" size="sm" className="mt-3 w-full rounded-full" onClick={onReset}>
+          {(onRetry || onReset) && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3 w-full rounded-full"
+              onClick={onRetry || onReset}
+            >
               Try again
             </Button>
           )}

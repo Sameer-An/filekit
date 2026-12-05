@@ -5,6 +5,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg qpdf python3 python3-venv python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
+RUN ffmpeg -version && ffprobe -version
+
 RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir pdf2docx
 
 WORKDIR /app
@@ -20,6 +22,7 @@ ENV NODE_ENV=production \
     SOFFICE_PATH=soffice \
     PYTHON_PATH=/opt/venv/bin/python \
     FFMPEG_PATH=ffmpeg \
+    FFPROBE_PATH=ffprobe \
     QPDF_PATH=qpdf
 
 EXPOSE 10000

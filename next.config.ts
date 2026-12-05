@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: {
+    agentUpgrade: "security",
+  },
   serverExternalPackages: ["sharp", "fluent-ffmpeg", "archiver", "pdf-lib"],
   turbopack: {},
   webpack: (config) => {

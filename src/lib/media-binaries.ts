@@ -3,18 +3,37 @@ import path from 'path';
 import os from 'os';
 
 const WIN_FFMPEG_CANDIDATES = [
-  process.env.FFMPEG_PATH,
   'C:\\FFMPEG\\ffmpeg-2025-08-11-git-3542260376-full_build\\bin\\ffmpeg.exe',
   'C:\\ffmpeg\\bin\\ffmpeg.exe',
-].filter(Boolean) as string[];
+];
 
 export function getFfmpegPath(): string {
+  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
   if (process.platform === 'win32') {
     for (const candidate of WIN_FFMPEG_CANDIDATES) {
       if (fs.existsSync(candidate)) return candidate;
     }
   }
-  return process.env.FFMPEG_PATH || 'ffmpeg';
+  return 'ffmpeg';
+}
+
+export function getFfprobePath(): string {
+  if (process.env.FFPROBE_PATH) return process.env.FFPROBE_PATH;
+
+  if (process.platform === 'win32') {
+    const ffmpegPath = getFfmpegPath();
+    if (path.isAbsolute(ffmpegPath)) {
+      const sibling = path.join(path.dirname(ffmpegPath), 'ffprobe.exe');
+      if (fs.existsSync(sibling)) return sibling;
+    }
+
+    for (const candidate of WIN_FFMPEG_CANDIDATES) {
+      const sibling = path.join(path.dirname(candidate), 'ffprobe.exe');
+      if (fs.existsSync(sibling)) return sibling;
+    }
+  }
+
+  return 'ffprobe';
 }
 
 export function getQpdfPath(): string {

@@ -1,9 +1,7 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import {
-  Video, Music, Scissors, Volume2, Sparkles, Loader2, Download
-} from 'lucide-react';
+import { Sparkles, Loader2 } from 'lucide-react';
 
 const PreviewPanel = dynamic(
   () => import('@/components/preview/PreviewPanel').then((m) => m.PreviewPanel),
@@ -19,9 +17,48 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Slider } from '@/components/ui/slider';
 import { ProcessingJob, createJob } from '@/lib/job-store';
 
+async function getResponseError(response: Response): Promise<string> {
+  const body = await response.text().catch(() => '');
+  if (body) {
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        'error' in parsed &&
+        typeof parsed.error === 'string'
+      ) {
+        return parsed.error;
+      }
+    } catch {
+      // Non-JSON gateway errors use the status-specific message below.
+    }
+  }
+
+  const statusMessages: Record<number, string> = {
+    400: 'The request is invalid. Check the selected file and processing options.',
+    413: 'This file is too large. The maximum upload size is 200 MB.',
+    422: 'This file is invalid, corrupted, or uses an unsupported codec.',
+    429: 'Too many requests. Please wait a moment and try again.',
+    500: 'The server could not process this file. Please try again.',
+    502: 'The processing service did not respond correctly. Please retry shortly.',
+    503: 'The processing service is busy or unavailable. Please retry shortly.',
+  };
+  return statusMessages[response.status] || `Processing failed (HTTP ${response.status}).`;
+}
+
 export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
   const [files, setFiles] = useState<File[]>([]);
   const [job, setJob] = useState<ProcessingJob | null>(null);
+  const isSubmitting = useRef(false);
+  const requestController = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const outputUrl = job?.outputUrl;
+    return () => {
+      if (outputUrl) URL.revokeObjectURL(outputUrl);
+    };
+  }, [job?.outputUrl]);
 
   // Settings
   const [targetFormat, setTargetFormat] = useState<string>(tool.outputFormats[0] || 'mp4');
@@ -36,8 +73,10 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
   const [fps, setFps] = useState<string>('12');
 
   const isMerge = tool.id === 'audio-merge' || tool.id === 'video-merge';
+  const isJobActive = ['preparing', 'uploading', 'processing', 'finalizing'].includes(job?.status || '');
 
   const handleFiles = (selected: File[]) => {
+    if (isSubmitting.current) return;
     setFiles(selected);
     if (selected.length > 0) {
       setJob(createJob(selected[0].name, selected[0].size));
@@ -47,10 +86,15 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
   };
 
   const processMedia = async () => {
-    if (!files || files.length === 0) return;
+    if (isSubmitting.current || files.length === 0) return;
+    isSubmitting.current = true;
+    const controller = new AbortController();
+    requestController.current = controller;
 
     setJob((prev) =>
-      prev ? { ...prev, status: 'uploading', progress: 30, message: 'Uploading to FFmpeg server...' } : null
+      prev
+        ? { ...prev, status: 'uploading', progress: -1, message: 'Uploading and processing on the server…' }
+        : null
     );
 
     try {
@@ -64,14 +108,18 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
         const res = await fetch('/api/media/merge', {
           method: 'POST',
           body: formData,
+          signal: controller.signal,
         });
 
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || `Server responded with ${res.status}`);
+          throw new Error(await getResponseError(res));
         }
 
+        setJob((prev) =>
+          prev ? { ...prev, status: 'finalizing', progress: -1, message: 'Preparing the download…' } : null
+        );
         const blob = await res.blob();
+        if (blob.size === 0) throw new Error('The server returned an empty output file.');
         const url = URL.createObjectURL(blob);
         const outName = `merged_${Date.now()}.${targetFormat}`;
 
@@ -105,21 +153,21 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
         formData.append('fadeOut', fadeOut);
         formData.append('fps', fps);
 
-        setJob((prev) =>
-          prev ? { ...prev, status: 'processing', progress: 60, message: 'Encoding via FFmpeg...' } : null
-        );
-
         const res = await fetch('/api/media/process', {
           method: 'POST',
           body: formData,
+          signal: controller.signal,
         });
 
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || `Server error: ${res.status}`);
+          throw new Error(await getResponseError(res));
         }
 
+        setJob((prev) =>
+          prev ? { ...prev, status: 'finalizing', progress: -1, message: 'Preparing the download…' } : null
+        );
         const blob = await res.blob();
+        if (blob.size === 0) throw new Error('The server returned an empty output file.');
         const url = URL.createObjectURL(blob);
         const base = file.name.replace(/\.[^/.]+$/, '');
         const outName = `${base}_processed.${targetFormat}`;
@@ -140,11 +188,38 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
         );
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Processing failed';
+      const cancelled =
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError');
+      const message = cancelled
+        ? 'Processing was cancelled.'
+        : err instanceof Error
+          ? err.message
+          : 'Processing failed. Please try again.';
       setJob((prev) =>
-        prev ? { ...prev, status: 'failed', error: message, message: 'Failed' } : null
+        prev
+          ? {
+              ...prev,
+              status: cancelled ? 'cancelled' : 'failed',
+              error: cancelled ? undefined : message,
+              message: cancelled ? 'Cancelled' : 'Failed',
+            }
+          : null
       );
+    } finally {
+      isSubmitting.current = false;
+      requestController.current = null;
     }
+  };
+
+  const cancelProcessing = () => {
+    requestController.current?.abort();
+  };
+
+  const reset = () => {
+    requestController.current?.abort();
+    setFiles([]);
+    setJob(null);
   };
 
   const handleDownload = () => {
@@ -167,7 +242,7 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
         multiple={isMerge}
         maxSizeMB={tool.maxFileSizeMB || 200}
         onFilesSelected={handleFiles}
-        disabled={job?.status === 'processing' || job?.status === 'uploading'}
+        disabled={isJobActive}
       />
 
       {files.length > 0 && job?.status !== 'ready' && (
@@ -217,6 +292,16 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
                 <span>{crf} (Higher = Smaller Size)</span>
               </div>
               <Slider min={18} max={36} step={1} value={[crf]} onValueChange={([v]) => setCrf(v)} />
+            </div>
+          )}
+
+          {tool.id === 'video-to-gif' && (
+            <div className="space-y-2 max-w-md">
+              <div className="flex justify-between text-xs">
+                <Label>Frame Rate</Label>
+                <span>{fps} FPS</span>
+              </div>
+              <Slider min={1} max={30} step={1} value={[Number(fps)]} onValueChange={([v]) => setFps(String(v))} />
             </div>
           )}
 
@@ -287,10 +372,10 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
 
           <Button
             onClick={processMedia}
-            disabled={job?.status === 'processing' || job?.status === 'uploading'}
+            disabled={isJobActive}
             className="w-full sm:w-auto"
           >
-            {job?.status === 'processing' || job?.status === 'uploading' ? (
+            {isJobActive ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin mr-2" /> Processing Media...
               </>
@@ -305,10 +390,9 @@ export function MediaToolEngine({ tool }: { tool: ToolDefinition }) {
         <ProcessingPanel
           job={job}
           onDownload={handleDownload}
-          onReset={() => {
-            setFiles([]);
-            setJob(null);
-          }}
+          onCancel={cancelProcessing}
+          onReset={reset}
+          onRetry={processMedia}
         />
       )}
       </div>

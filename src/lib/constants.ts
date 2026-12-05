@@ -1,23 +1,17 @@
 import path from "path";
 import os from "os";
-import fs from "fs"; // FIX: Moved to top-level ES import
+import { getFfmpegPath, getFfprobePath } from "./media-binaries";
 
-export const MAX_FILE_SIZE_MB = 200;
+const configuredMaxUploadSize = Number(process.env.MAX_UPLOAD_SIZE_MB);
+export const MAX_FILE_SIZE_MB =
+  Number.isInteger(configuredMaxUploadSize) && configuredMaxUploadSize > 0
+    ? Math.min(configuredMaxUploadSize, 200)
+    : 200;
 export const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
 
-// Determine FFmpeg binary path across Windows/Linux
-export function getFfmpegPath(): string {
-  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
-  const hardcodedWin =
-    "C:\\FFMPEG\\ffmpeg-2025-08-11-git-3542260376-full_build\\bin\\ffmpeg.exe";
-
-  if (process.platform === "win32" && fs.existsSync(hardcodedWin)) {
-    return hardcodedWin;
-  }
-  return "ffmpeg";
-}
-
 export const FFMPEG_PATH = getFfmpegPath();
+export const FFPROBE_PATH = getFfprobePath();
+export { getFfmpegPath, getFfprobePath };
 export const UPLOAD_DIR =
   process.env.UPLOAD_DIR || path.join(os.tmpdir(), "FileKit-uploads");
 export const OUTPUT_DIR =
