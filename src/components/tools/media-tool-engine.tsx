@@ -41,8 +41,9 @@ async function getResponseError(response: Response): Promise<string> {
     422: 'This file is invalid, corrupted, or uses an unsupported codec.',
     429: 'Too many requests. Please wait a moment and try again.',
     500: 'The server could not process this file. Please try again.',
-    502: 'The processing service did not respond correctly. Please retry shortly.',
+    502: 'The server stopped responding during processing. Try a shorter clip or a lower resolution.',
     503: 'The processing service is busy or unavailable. Please retry shortly.',
+    504: 'Processing exceeded the server time limit. Try a shorter clip or a lower resolution.',
   };
   return statusMessages[response.status] || `Processing failed (HTTP ${response.status}).`;
 }

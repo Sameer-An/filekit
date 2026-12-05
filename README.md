@@ -103,6 +103,10 @@ The concurrency limit is per Node.js process, not a distributed queue or
 cross-instance limit. The deployment must allow requests to remain open for the
 duration of a job;
 `maxDuration` in Next.js does not override Render's request timeout.
+Render's Free instance provides 0.1 CPU and 512 MB RAM, so long videos can still
+exceed the platform's request window even when FFmpeg is installed. The current
+architecture is synchronous and does not provide durable background jobs;
+reliable long-video processing requires a background worker and durable storage.
 
 To check the container locally:
 
